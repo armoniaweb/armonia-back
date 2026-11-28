@@ -100,11 +100,14 @@ function validarEntrada(data) {
     return b;
   });
   const fecha_publicacion = validarFecha(data.fecha_publicacion);
+  // El autor puede llevar formato y enlaces (HTML): se limita el texto visible y el total.
   const autor = texto(data.autor);
-  if (autor.length > 200) throw new ErrorNoticia("El nombre del autor admite como máximo 200 caracteres.");
+  const autorVisible = autor.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+  if (autorVisible.length > 200) throw new ErrorNoticia("El nombre del autor admite como máximo 200 caracteres.");
+  if (autor.length > 1000) throw new ErrorNoticia("El campo «Texto escrito por» es demasiado largo.");
   const fotos_por = texto(data.fotos_por);
   if (fotos_por.length > 200) throw new ErrorNoticia("El campo «Fotos por» admite como máximo 200 caracteres.");
-  return { titulo_es, titulo_en, fecha_publicacion, autor, fotos_por, id_programa, id_categoria_noticia, bloques };
+  return { titulo_es, titulo_en, fecha_publicacion, autor: autorVisible ? autor : "", fotos_por, id_programa, id_categoria_noticia, bloques };
 }
 
 async function guardarImagen(client, imagen) {

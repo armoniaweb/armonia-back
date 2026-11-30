@@ -10,7 +10,8 @@ async function listar() {
            n.id_categoria_noticia, cat.nombre_es AS categoria_es,cat.nombre_en AS categoria_en,
            pc.titulo_es AS programa_titulo_es,pc.titulo_en AS programa_titulo_en,
            c.titulo_es,c.titulo_en,to_char(c.fecha_publicacion,'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_publicacion, portada.id_imagen::text AS id_imagen_portada,
-           resumen.texto_es AS descripcion_es,resumen.texto_en AS descripcion_en
+           resumen.texto_es AS descripcion_es,resumen.texto_en AS descripcion_en,
+           n.red_social,n.red_url
     FROM noticia n JOIN contenido_editorial c ON c.id_contenido=n.id_contenido
     JOIN categoria_noticia cat ON cat.id_categoria_noticia=n.id_categoria_noticia
     LEFT JOIN programa pr ON pr.id_programa=n.id_programa
@@ -45,7 +46,7 @@ async function obtener(id) {
     SELECT n.id_noticia::text AS id_noticia, n.id_programa::text AS id_programa,
            n.id_categoria_noticia, cat.nombre_es AS categoria_es,cat.nombre_en AS categoria_en,
            pc.titulo_es AS programa_titulo_es,pc.titulo_en AS programa_titulo_en,
-           c.titulo_es,c.titulo_en,to_char(c.fecha_publicacion,'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_publicacion,c.id_contenido::text AS id_contenido,n.autor,n.fotos_por
+           c.titulo_es,c.titulo_en,to_char(c.fecha_publicacion,'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_publicacion,c.id_contenido::text AS id_contenido,n.autor,n.fotos_por,n.texto_imagenes_por,n.red_social,n.red_url
     FROM noticia n JOIN contenido_editorial c ON c.id_contenido=n.id_contenido
     JOIN categoria_noticia cat ON cat.id_categoria_noticia=n.id_categoria_noticia
     LEFT JOIN programa pr ON pr.id_programa=n.id_programa
@@ -93,7 +94,7 @@ async function obtener(id) {
     bloques: bloques.rows.map((b) => ({
       ...b,
       ...(b.tipo === 'imagen' ? { imagen: meta.get(b.id_bloque) || null } : {}),
-      ...(b.tipo === 'carrusel' ? { imagenes: carruseles.get(b.id_bloque) || [] } : {}),
+      ...(b.tipo === 'carrusel' || b.tipo === 'logos' ? { imagenes: carruseles.get(b.id_bloque) || [] } : {}),
     })),
   };
 }
@@ -102,7 +103,7 @@ async function obtenerImagen(id) {
   if (!comprobarId(id)) return null;
   const result = await query(`SELECT i.archivo,i.mime FROM imagen i WHERE i.id_imagen=$1 AND (
     EXISTS (SELECT 1 FROM bloque_editorial b JOIN noticia n ON n.id_contenido=b.id_contenido WHERE b.tipo='imagen' AND b.id_imagen=i.id_imagen)
-    OR EXISTS (SELECT 1 FROM carrusel_imagen ci JOIN bloque_editorial b ON b.id_bloque=ci.id_bloque JOIN noticia n ON n.id_contenido=b.id_contenido WHERE b.tipo='carrusel' AND ci.id_imagen=i.id_imagen)
+    OR EXISTS (SELECT 1 FROM carrusel_imagen ci JOIN bloque_editorial b ON b.id_bloque=ci.id_bloque JOIN noticia n ON n.id_contenido=b.id_contenido WHERE b.tipo IN ('carrusel','logos') AND ci.id_imagen=i.id_imagen)
   )`,[id]);
   return result.rows[0] || null;
 }

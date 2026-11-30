@@ -1,5 +1,7 @@
 const { pool } = require("../../db");
 const { validarPdf, guardarPdf, obtenerPdf, limpiarPdfHuerfanos } = require("../utils/pdfBloques");
+const { claveCliente } = require("../utils/claveCliente");
+const { validarRedSocial } = require("../utils/redesSociales");
 
 class ErrorNoticia extends Error {
   constructor(message, status = 400) {
@@ -9,7 +11,7 @@ class ErrorNoticia extends Error {
 }
 
 const mimePermitidos = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const tipos = new Set(["parrafo", "subtitulo", "imagen", "carrusel", "enlace", "video", "pdf"]);
+const tipos = new Set(["parrafo", "subtitulo", "imagen", "carrusel", "logos", "enlace", "video", "pdf"]);
 const MAX_IMAGEN = 5 * 1024 * 1024;
 
 function validarId(value) {
@@ -58,8 +60,23 @@ function validarImagen(imagen) {
   };
 }
 
+// Los créditos pueden llevar formato y enlaces (HTML): se limita el texto visible y el total.
+function validarCredito(value, campo) {
+  const credito = texto(value);
+  const visible = credito.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+  if (visible.length > 200) throw new ErrorNoticia(`El campo «${campo}» admite como máximo 200 caracteres.`);
+  if (credito.length > 1000) throw new ErrorNoticia(`El campo «${campo}» es demasiado largo.`);
+  return visible ? credito : "";
+}
+
 function validarEntrada(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new ErrorNoticia("Datos de noticia inválidos.");
+  // La categoría «Redes sociales» solo guarda la red y su enlace.
+  if (texto(data.id_categoria_noticia) === "social") {
+    const red = validarRedSocial(data, ErrorNoticia);
+    return { titulo_es: red.nombre, titulo_en: red.nombre, fecha_publicacion: validarFecha(data.fecha_publicacion), autor: "", fotos_por: "",
+      texto_imagenes_por: "", red_social: red.red_social, red_url: red.red_url, id_programa: null, id_categoria_noticia: "social", bloques: [] };
+  }
   const titulo_es = texto(data.titulo_es);
   const titulo_en = texto(data.titulo_en);
   if (!titulo_es || !titulo_en) throw new ErrorNoticia("Los títulos en español e inglés son obligatorios.");
@@ -97,17 +114,24 @@ function validarEntrada(data) {
       }
       b.imagenes = bloque.imagenes.map(validarImagen);
     }
+    if (b.tipo === "logos") {
+      b.texto_es = ""; b.texto_en = ""; b.url = ""; b.pie_es = ""; b.pie_en = "";
+      if (!Array.isArray(bloque.imagenes) || bloque.imagenes.length < 1 || bloque.imagenes.length > 30) {
+        throw new ErrorNoticia("Un carrusel de logos debe contener entre 1 y 30 logos.");
+      }
+      b.imagenes = bloque.imagenes.map(validarImagen);
+    }
     return b;
   });
   const fecha_publicacion = validarFecha(data.fecha_publicacion);
-  // El autor puede llevar formato y enlaces (HTML): se limita el texto visible y el total.
-  const autor = texto(data.autor);
-  const autorVisible = autor.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
-  if (autorVisible.length > 200) throw new ErrorNoticia("El nombre del autor admite como máximo 200 caracteres.");
-  if (autor.length > 1000) throw new ErrorNoticia("El campo «Texto escrito por» es demasiado largo.");
+  const autor = validarCredito(data.autor, "Texto escrito por");
+  const texto_imagenes_por = validarCredito(data.texto_imagenes_por, "Texto e imágenes por");
   const fotos_por = texto(data.fotos_por);
   if (fotos_por.length > 200) throw new ErrorNoticia("El campo «Fotos por» admite como máximo 200 caracteres.");
-  return { titulo_es, titulo_en, fecha_publicacion, autor: autorVisible ? autor : "", fotos_por, id_programa, id_categoria_noticia, bloques };
+  if (texto_imagenes_por && (autor || fotos_por)) {
+    throw new ErrorNoticia("«Texto e imágenes por» no se puede usar junto con «Fotos por» o «Texto escrito por».");
+  }
+  return { titulo_es, titulo_en, fecha_publicacion, autor, fotos_por, texto_imagenes_por, red_social: "", red_url: "", id_programa, id_categoria_noticia, bloques };
 }
 
 async function guardarImagen(client, imagen) {
@@ -144,7 +168,7 @@ async function insertarBloques(client, idContenido, bloques) {
       [idContenido, b.tipo, i + 1, b.texto_es || null, b.texto_en || null, idImagen,
         b.pie_es || null, b.pie_en || null, b.url || null, idPdf]
     );
-    if (b.tipo === "carrusel") {
+    if (b.tipo === "carrusel" || b.tipo === "logos") {
       for (let j = 0; j < b.imagenes.length; j++) {
         const idFoto = await guardarImagen(client, b.imagenes[j]);
         await client.query(
@@ -164,6 +188,7 @@ async function listar() {
            n.id_categoria_noticia, cat.nombre_es AS categoria_titulo_es,
            COALESCE(pc.titulo_es,'') AS programa_titulo_es,
            COALESCE(l.color,'#2381C4') AS color,
+           COALESCE(n.red_social,'') AS red_social, COALESCE(n.red_url,'') AS red_url,
            c.id_contenido::text AS id_contenido, c.titulo_es, c.titulo_en,
            to_char(c.fecha_publicacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_publicacion,
   to_char(c.updated_at, 'YYYY-MM-DD"T"HH24:MI:SS') AS updated_at,
@@ -183,7 +208,7 @@ async function obtener(id) {
            COALESCE(pc.titulo_es,'') AS programa_titulo_es,
            COALESCE(l.color,'#2381C4') AS color,
            c.id_contenido::text AS id_contenido, c.titulo_es, c.titulo_en,
-           to_char(c.fecha_publicacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_publicacion, COALESCE(n.autor,'') AS autor, COALESCE(n.fotos_por,'') AS fotos_por FROM noticia n JOIN contenido_editorial c ON c.id_contenido=n.id_contenido
+           to_char(c.fecha_publicacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_publicacion, COALESCE(n.autor,'') AS autor, COALESCE(n.fotos_por,'') AS fotos_por, COALESCE(n.texto_imagenes_por,'') AS texto_imagenes_por, COALESCE(n.red_social,'') AS red_social, COALESCE(n.red_url,'') AS red_url FROM noticia n JOIN contenido_editorial c ON c.id_contenido=n.id_contenido
     JOIN categoria_noticia cat ON cat.id_categoria_noticia=n.id_categoria_noticia
     LEFT JOIN programa p ON p.id_programa=n.id_programa
     LEFT JOIN contenido_editorial pc ON pc.id_contenido=p.id_contenido
@@ -199,7 +224,7 @@ async function obtener(id) {
     for (const b of blocks.rows) {
       if (b.tipo === "imagen") b.imagen = await obtenerImagen(client, b.id_imagen);
       if (b.tipo === "pdf") b.pdf = await obtenerPdf(client, b.id_archivo_pdf);
-      if (b.tipo === "carrusel") {
+      if (b.tipo === "carrusel" || b.tipo === "logos") {
         const fotos = await client.query(
           "SELECT id_imagen::text AS id_imagen FROM carrusel_imagen WHERE id_bloque=$1 ORDER BY orden", [b.id_bloque]);
         b.imagenes = [];
@@ -233,21 +258,27 @@ async function validarAsociaciones(client, input) {
 
 async function crear(data) {
   const input = validarEntrada(data);
+  // Reintento de un envío sin conexión: si ya se creó, se actualiza en lugar de duplicarlo.
+  const clave = claveCliente(data, ErrorNoticia);
+  if (clave) {
+    const previo = await pool.query("SELECT t.id_noticia::text AS id FROM noticia t JOIN contenido_editorial c ON c.id_contenido=t.id_contenido WHERE c.clave_cliente=$1", [clave]);
+    if (previo.rowCount) return actualizar(previo.rows[0].id, data);
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     await validarAsociaciones(client, input);
     const contenido = await client.query(
       // La fecha elegida se combina con la hora actual de La Paz para mantener el orden de publicación.
-      `INSERT INTO contenido_editorial (tipo,titulo_es,titulo_en,fecha_publicacion)
-       VALUES ('noticia',$1,$2,COALESCE($3::date + TIMEZONE('America/La_Paz', NOW())::time, TIMEZONE('America/La_Paz', NOW())))
+      `INSERT INTO contenido_editorial (tipo,titulo_es,titulo_en, clave_cliente,fecha_publicacion)
+       VALUES ('noticia',$1,$2,$4,COALESCE($3::date + TIMEZONE('America/La_Paz', NOW())::time, TIMEZONE('America/La_Paz', NOW())))
        RETURNING id_contenido`,
-      [input.titulo_es, input.titulo_en, input.fecha_publicacion]
+      [input.titulo_es, input.titulo_en, input.fecha_publicacion, clave]
     );
     const idContenido = contenido.rows[0].id_contenido;
     const noticia = await client.query(
-      "INSERT INTO noticia (id_contenido,id_programa,id_categoria_noticia,autor,fotos_por) VALUES ($1,$2,$3,$4,$5) RETURNING id_noticia::text AS id_noticia",
-      [idContenido, input.id_programa, input.id_categoria_noticia, input.autor || null, input.fotos_por || null]
+      "INSERT INTO noticia (id_contenido,id_programa,id_categoria_noticia,autor,fotos_por,texto_imagenes_por,red_social,red_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id_noticia::text AS id_noticia",
+      [idContenido, input.id_programa, input.id_categoria_noticia, input.autor || null, input.fotos_por || null, input.texto_imagenes_por || null, input.red_social || null, input.red_url || null]
     );
     await guardarBloques(client, idContenido, input.bloques);
     await client.query("COMMIT");
@@ -271,7 +302,7 @@ async function actualizar(id, data) {
       "UPDATE contenido_editorial SET titulo_es=$1,titulo_en=$2,fecha_publicacion=COALESCE($4::date + fecha_publicacion::time, fecha_publicacion) WHERE id_contenido=$3",
       [input.titulo_es, input.titulo_en, idContenido, input.fecha_publicacion]
     );
-    await client.query("UPDATE noticia SET id_programa=$1,id_categoria_noticia=$2,autor=$3,fotos_por=$4 WHERE id_noticia=$5", [input.id_programa,input.id_categoria_noticia,input.autor || null,input.fotos_por || null,id]);
+    await client.query("UPDATE noticia SET id_programa=$1,id_categoria_noticia=$2,autor=$3,fotos_por=$4,texto_imagenes_por=$5,red_social=$6,red_url=$7 WHERE id_noticia=$8", [input.id_programa,input.id_categoria_noticia,input.autor || null,input.fotos_por || null,input.texto_imagenes_por || null,input.red_social || null,input.red_url || null,id]);
     await client.query("DELETE FROM bloque_editorial WHERE id_contenido=$1", [idContenido]);
     await guardarBloques(client, idContenido, input.bloques);
     await client.query("COMMIT");

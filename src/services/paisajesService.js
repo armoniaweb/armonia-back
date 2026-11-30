@@ -1,5 +1,6 @@
 const { pool } = require("../../db");
 const { validarPdf, guardarPdf, obtenerPdf, limpiarPdfHuerfanos } = require("../utils/pdfBloques");
+const { claveCliente } = require("../utils/claveCliente");
 
 class ErrorPaisaje extends Error {
   constructor(message, status = 400) {
@@ -9,7 +10,7 @@ class ErrorPaisaje extends Error {
 }
 
 const mimePermitidos = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const tipos = new Set(["parrafo", "subtitulo", "imagen", "carrusel", "enlace", "video", "pdf"]);
+const tipos = new Set(["parrafo", "subtitulo", "imagen", "carrusel", "logos", "enlace", "video", "pdf"]);
 const MAX_IMAGEN = 5 * 1024 * 1024;
 
 function validarId(value) {
@@ -82,6 +83,13 @@ function validarEntrada(data) {
       }
       b.imagenes = bloque.imagenes.map(validarImagen);
     }
+    if (b.tipo === "logos") {
+      b.texto_es = ""; b.texto_en = ""; b.url = ""; b.pie_es = ""; b.pie_en = "";
+      if (!Array.isArray(bloque.imagenes) || bloque.imagenes.length < 1 || bloque.imagenes.length > 30) {
+        throw new ErrorPaisaje("Un carrusel de logos debe contener entre 1 y 30 logos.");
+      }
+      b.imagenes = bloque.imagenes.map(validarImagen);
+    }
     return b;
   });
   return { titulo_es, titulo_en, color, bloques };
@@ -121,7 +129,7 @@ async function insertarBloques(client, idContenido, bloques) {
       [idContenido, b.tipo, i + 1, b.texto_es || null, b.texto_en || null, idImagen,
         b.pie_es || null, b.pie_en || null, b.url || null, idPdf]
     );
-    if (b.tipo === "carrusel") {
+    if (b.tipo === "carrusel" || b.tipo === "logos") {
       for (let j = 0; j < b.imagenes.length; j++) {
         const idFoto = await guardarImagen(client, b.imagenes[j]);
         await client.query(
@@ -167,7 +175,7 @@ async function obtener(id) {
     for (const b of blocks.rows) {
       if (b.tipo === "imagen") b.imagen = await obtenerImagen(client, b.id_imagen);
       if (b.tipo === "pdf") b.pdf = await obtenerPdf(client, b.id_archivo_pdf);
-      if (b.tipo === "carrusel") {
+      if (b.tipo === "carrusel" || b.tipo === "logos") {
         const fotos = await client.query(
           "SELECT id_imagen::text AS id_imagen FROM carrusel_imagen WHERE id_bloque=$1 ORDER BY orden", [b.id_bloque]);
         b.imagenes = [];
@@ -192,12 +200,18 @@ async function obtenerImagen(client, id) {
 
 async function crear(data) {
   const input = validarEntrada(data);
+  // Reintento de un envío sin conexión: si ya se creó, se actualiza en lugar de duplicarlo.
+  const clave = claveCliente(data, ErrorPaisaje);
+  if (clave) {
+    const previo = await pool.query("SELECT t.id_paisaje::text AS id FROM paisaje t JOIN contenido_editorial c ON c.id_contenido=t.id_contenido WHERE c.clave_cliente=$1", [clave]);
+    if (previo.rowCount) return actualizar(previo.rows[0].id, data);
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const contenido = await client.query(
-      "INSERT INTO contenido_editorial (tipo,titulo_es,titulo_en) VALUES ('paisaje',$1,$2) RETURNING id_contenido",
-      [input.titulo_es, input.titulo_en]
+      "INSERT INTO contenido_editorial (tipo,titulo_es,titulo_en, clave_cliente) VALUES ('paisaje',$1,$2,$3) RETURNING id_contenido",
+      [input.titulo_es, input.titulo_en, clave]
     );
     const idContenido = contenido.rows[0].id_contenido;
     const paisaje = await client.query(

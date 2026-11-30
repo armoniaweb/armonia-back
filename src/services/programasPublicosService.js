@@ -96,7 +96,7 @@ async function obtener(id) {
     bloques: bloques.rows.map((b) => ({
       ...b,
       ...(b.tipo === 'imagen' ? { imagen: meta.get(b.id_bloque) || null } : {}),
-      ...(b.tipo === 'carrusel' ? { imagenes: carruseles.get(b.id_bloque) || [] } : {}),
+      ...(b.tipo === 'carrusel' || b.tipo === 'logos' ? { imagenes: carruseles.get(b.id_bloque) || [] } : {}),
     })),
   };
 }

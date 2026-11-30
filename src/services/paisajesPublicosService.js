@@ -119,7 +119,7 @@ async function obtener(id) {
     bloques: bloques.rows.map((b) => ({
       ...b,
       ...(b.tipo === 'imagen' ? { imagen: meta.get(b.id_bloque) || null } : {}),
-      ...(b.tipo === 'carrusel' ? { imagenes: carruseles.get(b.id_bloque) || [] } : {}),
+      ...(b.tipo === 'carrusel' || b.tipo === 'logos' ? { imagenes: carruseles.get(b.id_bloque) || [] } : {}),
     })),
   };
 }
@@ -140,7 +140,7 @@ async function obtenerImagen(id) {
         SELECT 1 FROM carrusel_imagen ci
         JOIN bloque_editorial b ON b.id_bloque = ci.id_bloque
         JOIN paisaje p ON p.id_contenido = b.id_contenido
-        WHERE ci.id_imagen = i.id_imagen AND b.tipo = 'carrusel'
+        WHERE ci.id_imagen = i.id_imagen AND b.tipo IN ('carrusel', 'logos')
       )
       OR EXISTS (
         SELECT 1 FROM bloque_editorial b
@@ -153,7 +153,7 @@ async function obtenerImagen(id) {
         JOIN bloque_editorial b ON b.id_bloque = ci.id_bloque
         JOIN programa pr ON pr.id_contenido = b.id_contenido
         JOIN paisaje p ON p.id_paisaje = pr.id_paisaje
-        WHERE ci.id_imagen = i.id_imagen AND b.tipo = 'carrusel'
+        WHERE ci.id_imagen = i.id_imagen AND b.tipo IN ('carrusel', 'logos')
       )
     )
   `, [id]);

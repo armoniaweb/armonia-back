@@ -1,5 +1,6 @@
 // PDF subidos en los bloques de noticias, programas y paisajes.
-// Se guardan en archivo_pdf (BYTEA), la misma tabla que usan los Recursos.
+// El archivo va a Cloudflare R2 y su ruta a archivo_pdf, la misma tabla que usan los Recursos.
+const { insertarPdf, limpiarPdfHuerfanos } = require("./almacen");
 const MAX_PDF = 10 * 1024 * 1024;
 
 function validarPdf(pdf, ErrorTipo) {
@@ -26,11 +27,7 @@ async function guardarPdf(client, pdf, ErrorTipo) {
     if (!result.rowCount) throw new ErrorTipo("Uno de los PDF ya no existe.");
     return pdf.id_archivo_pdf;
   }
-  const result = await client.query(
-    "INSERT INTO archivo_pdf (archivo, nombre_archivo) VALUES ($1,$2) RETURNING id_archivo_pdf::text AS id",
-    [pdf.archivo, pdf.nombre_archivo]
-  );
-  return result.rows[0].id;
+  return insertarPdf(client, pdf);
 }
 
 async function obtenerPdf(client, id) {
@@ -39,14 +36,6 @@ async function obtenerPdf(client, id) {
     [id]
   );
   return result.rows[0] || null;
-}
-
-// Borra los PDF que ya no usa ningún bloque ni recurso (por ejemplo, al quitar un bloque).
-async function limpiarPdfHuerfanos(client) {
-  await client.query(`
-    DELETE FROM archivo_pdf a
-    WHERE NOT EXISTS (SELECT 1 FROM bloque_editorial b WHERE b.id_archivo_pdf = a.id_archivo_pdf)
-      AND NOT EXISTS (SELECT 1 FROM recurso_pdf r WHERE r.id_archivo_pdf = a.id_archivo_pdf)`);
 }
 
 module.exports = { MAX_PDF, validarPdf, guardarPdf, obtenerPdf, limpiarPdfHuerfanos };

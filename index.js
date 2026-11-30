@@ -40,7 +40,7 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-// Varias imágenes en BYTEA viajan codificadas en base64 dentro del JSON.
+// Varias imágenes viajan codificadas en base64 dentro del JSON.
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 

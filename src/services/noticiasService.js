@@ -1,6 +1,7 @@
 const { pool } = require("../../db");
 const { validarPdf, guardarPdf, obtenerPdf, limpiarPdfHuerfanos } = require("../utils/pdfBloques");
 const { claveCliente } = require("../utils/claveCliente");
+const { insertarImagen, bytesImagen, soltarImagenesDeContenido, confirmar, deshacer } = require("../utils/almacen");
 const { validarRedSocial } = require("../utils/redesSociales");
 
 class ErrorNoticia extends Error {
@@ -144,12 +145,7 @@ async function guardarImagen(client, imagen) {
     );
     return imagen.id_imagen;
   }
-  const result = await client.query(
-    `INSERT INTO imagen (archivo, nombre_archivo, mime, credito)
-     VALUES ($1,$2,$3,$4) RETURNING id_imagen`,
-    [imagen.archivo, imagen.nombre_archivo, imagen.mime, imagen.credito]
-  );
-  return String(result.rows[0].id_imagen);
+  return insertarImagen(client, imagen);
 }
 
 async function guardarBloques(client, idContenido, bloques) {
@@ -221,30 +217,34 @@ async function obtener(id) {
              b.id_archivo_pdf::text AS id_archivo_pdf
       FROM bloque_editorial b WHERE b.id_contenido=$1 ORDER BY b.orden`, [landscape.id_contenido]);
     const resultBlocks = [];
+    const pedidos = [];
     for (const b of blocks.rows) {
-      if (b.tipo === "imagen") b.imagen = await obtenerImagen(client, b.id_imagen);
+      if (b.tipo === "imagen") b.imagen = await obtenerImagen(client, b.id_imagen, pedidos);
       if (b.tipo === "pdf") b.pdf = await obtenerPdf(client, b.id_archivo_pdf);
       if (b.tipo === "carrusel" || b.tipo === "logos") {
         const fotos = await client.query(
           "SELECT id_imagen::text AS id_imagen FROM carrusel_imagen WHERE id_bloque=$1 ORDER BY orden", [b.id_bloque]);
         b.imagenes = [];
-        for (const f of fotos.rows) b.imagenes.push(await obtenerImagen(client, f.id_imagen));
+        for (const f of fotos.rows) b.imagenes.push(await obtenerImagen(client, f.id_imagen, pedidos));
       }
       resultBlocks.push(b);
     }
+    await Promise.all(pedidos);
     return { ...landscape, bloques: resultBlocks };
   } finally {
     client.release();
   }
 }
 
-async function obtenerImagen(client, id) {
+async function obtenerImagen(client, id, pedidos) {
   const result = await client.query(
-    "SELECT id_imagen::text AS id_imagen, encode(archivo,'base64') AS base64, mime, nombre_archivo, credito FROM imagen WHERE id_imagen=$1", [id]);
+    "SELECT id_imagen::text AS id_imagen, r2_key, mime, nombre_archivo, credito FROM imagen WHERE id_imagen=$1", [id]);
   if (!result.rowCount) throw new ErrorNoticia("Imagen no encontrada.", 404);
-  const img = result.rows[0];
-  return { id_imagen: img.id_imagen, archivo: `data:${img.mime};base64,${img.base64.replace(/\s/g, "")}`,
-    nombre_archivo: img.nombre_archivo, credito: img.credito };
+  const { r2_key, mime, ...img } = result.rows[0];
+  const pedido = bytesImagen({ ...img, r2_key }).then((bytes) => { img.archivo = `data:${mime};base64,${bytes.toString("base64")}`; });
+  pedido.catch(() => {}); // el error se informa al esperar todos juntos
+  pedidos.push(pedido);
+  return img;
 }
 
 async function validarAsociaciones(client, input) {
@@ -281,9 +281,9 @@ async function crear(data) {
       [idContenido, input.id_programa, input.id_categoria_noticia, input.autor || null, input.fotos_por || null, input.texto_imagenes_por || null, input.red_social || null, input.red_url || null]
     );
     await guardarBloques(client, idContenido, input.bloques);
-    await client.query("COMMIT");
+    await confirmar(client);
     return noticia.rows[0].id_noticia;
-  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  } catch (error) { await deshacer(client); throw error; }
   finally { client.release(); }
 }
 
@@ -303,11 +303,12 @@ async function actualizar(id, data) {
       [input.titulo_es, input.titulo_en, idContenido, input.fecha_publicacion]
     );
     await client.query("UPDATE noticia SET id_programa=$1,id_categoria_noticia=$2,autor=$3,fotos_por=$4,texto_imagenes_por=$5,red_social=$6,red_url=$7 WHERE id_noticia=$8", [input.id_programa,input.id_categoria_noticia,input.autor || null,input.fotos_por || null,input.texto_imagenes_por || null,input.red_social || null,input.red_url || null,id]);
+    await soltarImagenesDeContenido(client, idContenido);
     await client.query("DELETE FROM bloque_editorial WHERE id_contenido=$1", [idContenido]);
     await guardarBloques(client, idContenido, input.bloques);
-    await client.query("COMMIT");
+    await confirmar(client);
     return id;
-  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  } catch (error) { await deshacer(client); throw error; }
   finally { client.release(); }
 }
 
@@ -318,10 +319,11 @@ async function eliminar(id) {
     await client.query("BEGIN");
     const existing = await client.query("SELECT id_contenido FROM noticia WHERE id_noticia=$1 FOR UPDATE", [id]);
     if (!existing.rowCount) throw new ErrorNoticia("Noticia no encontrada.", 404);
+    await soltarImagenesDeContenido(client, existing.rows[0].id_contenido);
     await client.query("DELETE FROM contenido_editorial WHERE id_contenido=$1", [existing.rows[0].id_contenido]);
     await limpiarPdfHuerfanos(client);
-    await client.query("COMMIT");
-  } catch (error) { await client.query("ROLLBACK"); throw error; }
+    await confirmar(client);
+  } catch (error) { await deshacer(client); throw error; }
   finally { client.release(); }
 }
 

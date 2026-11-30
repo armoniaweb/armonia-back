@@ -1,4 +1,5 @@
 const { query } = require("../../db");
+const { conBytes } = require("../utils/almacen");
 
 function comprobarId(id) {
   return typeof id === "string" && /^[1-9]\d*$/.test(id) && id.length <= 18;
@@ -128,7 +129,7 @@ async function obtenerImagen(id) {
   if (!comprobarId(id)) return null;
   // Imágenes de paisajes y de sus programas asociados, para las tarjetas públicas.
   const result = await query(`
-    SELECT i.archivo, i.mime
+    SELECT i.id_imagen, i.r2_key, i.mime
     FROM imagen i
     WHERE i.id_imagen = $1 AND (
       EXISTS (
@@ -157,7 +158,7 @@ async function obtenerImagen(id) {
       )
     )
   `, [id]);
-  return result.rows[0] || null;
+  return conBytes(result.rows[0]);
 }
 
 module.exports = { listar, obtener, obtenerImagen };

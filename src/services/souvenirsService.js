@@ -1,6 +1,7 @@
 // Tienda de souvenirs: productos (nombre, colores, tallas, precio, imagen)
 // y promociones (combos con precio especial y vigencia).
 const { pool } = require("../../db");
+const { insertarImagen, conBytes, soltarImagen, confirmar, deshacer } = require("../utils/almacen");
 
 class ErrorSouvenir extends Error {
   constructor(message, status = 400) {
@@ -60,20 +61,12 @@ async function guardarImagen(client, imagen, anterior) {
     if (imagen.id_imagen !== String(anterior ?? "")) throw new ErrorSouvenir("La imagen indicada no pertenece a este registro.");
     return imagen.id_imagen;
   }
-  const r = await client.query(
-    "INSERT INTO imagen (archivo, nombre_archivo, mime) VALUES ($1,$2,$3) RETURNING id_imagen::text AS id",
-    [imagen.archivo, imagen.nombre_archivo, imagen.mime]
-  );
-  return r.rows[0].id;
+  return insertarImagen(client, imagen);
 }
 
 // Borra la imagen anterior si ya no la usa ningún producto ni promoción.
 async function limpiarImagen(client, id) {
-  if (!id) return;
-  await client.query(`
-    DELETE FROM imagen i WHERE i.id_imagen = $1
-      AND NOT EXISTS (SELECT 1 FROM souvenir s WHERE s.id_imagen = i.id_imagen)
-      AND NOT EXISTS (SELECT 1 FROM souvenir_promocion p WHERE p.id_imagen = i.id_imagen)`, [id]);
+  soltarImagen(client, id);
 }
 
 async function tx(fn) {
@@ -81,9 +74,9 @@ async function tx(fn) {
   try {
     await client.query("BEGIN");
     const r = await fn(client);
-    await client.query("COMMIT");
+    await confirmar(client);
     return r;
-  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  } catch (e) { await deshacer(client); throw e; }
   finally { client.release(); }
 }
 
@@ -268,11 +261,11 @@ async function catalogoPublico() {
 async function imagenPublica(id) {
   if (!/^[1-9]\d{0,17}$/.test(String(id))) return null;
   const r = await pool.query(`
-    SELECT i.archivo, i.mime FROM imagen i
+    SELECT i.id_imagen, i.r2_key, i.mime FROM imagen i
     WHERE i.id_imagen = $1 AND (
       EXISTS (SELECT 1 FROM souvenir s WHERE s.id_imagen = i.id_imagen)
       OR EXISTS (SELECT 1 FROM souvenir_promocion p WHERE p.id_imagen = i.id_imagen))`, [String(id)]);
-  return r.rows[0] || null;
+  return conBytes(r.rows[0]);
 }
 
 module.exports = {

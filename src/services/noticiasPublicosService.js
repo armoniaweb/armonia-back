@@ -1,4 +1,5 @@
 const { query } = require("../../db");
+const { conBytes } = require("../utils/almacen");
 
 function comprobarId(id) {
   return typeof id === "string" && /^[1-9]\d*$/.test(id) && id.length <= 18;
@@ -101,10 +102,10 @@ async function obtener(id) {
 
 async function obtenerImagen(id) {
   if (!comprobarId(id)) return null;
-  const result = await query(`SELECT i.archivo,i.mime FROM imagen i WHERE i.id_imagen=$1 AND (
+  const result = await query(`SELECT i.id_imagen, i.r2_key, i.mime FROM imagen i WHERE i.id_imagen=$1 AND (
     EXISTS (SELECT 1 FROM bloque_editorial b JOIN noticia n ON n.id_contenido=b.id_contenido WHERE b.tipo='imagen' AND b.id_imagen=i.id_imagen)
     OR EXISTS (SELECT 1 FROM carrusel_imagen ci JOIN bloque_editorial b ON b.id_bloque=ci.id_bloque JOIN noticia n ON n.id_contenido=b.id_contenido WHERE b.tipo IN ('carrusel','logos') AND ci.id_imagen=i.id_imagen)
   )`,[id]);
-  return result.rows[0] || null;
+  return conBytes(result.rows[0]);
 }
 module.exports = { listar, obtener, obtenerImagen };

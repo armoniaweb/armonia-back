@@ -11,7 +11,7 @@ class ErrorPaisaje extends Error {
 }
 
 const mimePermitidos = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const tipos = new Set(["parrafo", "subtitulo", "imagen", "carrusel", "logos", "enlace", "video", "pdf"]);
+const tipos = new Set(["parrafo", "subtitulo", "imagen", "carrusel", "logos", "enlace", "video", "pdf", "cifra", "linea_tiempo"]);
 const MAX_IMAGEN = 5 * 1024 * 1024;
 
 function validarId(value) {
@@ -61,7 +61,7 @@ function validarEntrada(data) {
       tipo: bloque.tipo, texto_es: texto(bloque.texto_es), texto_en: texto(bloque.texto_en),
       pie_es: texto(bloque.pie_es), pie_en: texto(bloque.pie_en), url: texto(bloque.url)
     };
-    if (["parrafo", "subtitulo"].includes(b.tipo) && (!b.texto_es || !b.texto_en)) {
+    if (["parrafo", "subtitulo", "cifra", "linea_tiempo"].includes(b.tipo) && (!b.texto_es || !b.texto_en)) {
       throw new ErrorPaisaje("Los párrafos y subtítulos deben incluir ambos idiomas.");
     }
     if (["enlace", "video"].includes(b.tipo)) {
@@ -72,6 +72,11 @@ function validarEntrada(data) {
       if (b.tipo === "video" && !/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/.test(uri.hostname)) {
         throw new ErrorPaisaje("El video debe utilizar una URL de YouTube.");
       }
+    }
+    if (["cifra", "linea_tiempo"].includes(b.tipo)) {
+      b.url = "";
+      if (b.tipo === "linea_tiempo") { b.pie_es = ""; b.pie_en = ""; }
+      if (b.texto_es.length > 4000 || b.texto_en.length > 4000) throw new ErrorPaisaje("El texto del bloque es demasiado largo.");
     }
     if (b.tipo === "imagen") b.imagen = validarImagen(bloque.imagen);
     if (b.tipo === "pdf") {

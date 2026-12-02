@@ -80,8 +80,25 @@ async function leerBytea(tabla, id) {
   return r.rows[0]?.archivo ?? null;
 }
 
+// Mientras exista la copia BYTEA, un fallo de R2 (o un servidor sin las variables R2_) no deja las imágenes sin mostrar.
+let avisado = false;
+function avisar(error) {
+  if (avisado) return;
+  avisado = true;
+  console.warn("Cloudflare R2 no respondió; se usa la copia guardada en la base:", error.message);
+}
+
 /** Bytes de una imagen a partir de { id_imagen, r2_key }. */
-const bytesImagen = (fila) => (fila.r2_key ? leer(fila.r2_key) : leerBytea("imagen", fila.id_imagen));
+async function bytesImagen(fila) {
+  if (!fila.r2_key) return leerBytea("imagen", fila.id_imagen);
+  try { return await leer(fila.r2_key); }
+  catch (error) {
+    const copia = await leerBytea("imagen", fila.id_imagen);
+    if (!copia) throw error;
+    avisar(error);
+    return copia;
+  }
+}
 
 /** Completa { archivo, mime } para los controladores públicos; null si no existe. */
 async function conBytes(fila) {
@@ -94,7 +111,11 @@ async function conBytes(fila) {
 async function enviarPdf(res, fila, modo) {
   const seguro = fila.nombre_archivo.replace(/[/\\\x00-\x1f\x7f"]/g, "_");
   const ascii = seguro.replace(/[^\x20-\x7e]/g, "_");
-  const origen = fila.r2_key ? await abrir(fila.r2_key) : null;
+  let origen = null;
+  if (fila.r2_key) {
+    try { origen = await abrir(fila.r2_key); }
+    catch (error) { avisar(error); }
+  }
   const bytes = origen ? null : await leerBytea("archivo_pdf", fila.id_archivo_pdf);
   if (!origen && !bytes) return res.status(404).json({ success: false, message: "PDF no disponible." });
   res.set("Content-Type", "application/pdf");
